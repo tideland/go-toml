@@ -4,7 +4,6 @@
 [![GitHub license](https://img.shields.io/badge/license-New%20BSD-blue.svg)](https://raw.githubusercontent.com/tideland/go-toml/master/LICENSE)
 [![Go Module](https://img.shields.io/github/go-mod/go-version/tideland/go-toml)](https://github.com/tideland/go-toml/blob/master/go.mod)
 [![GoDoc](https://godoc.org/tideland.dev/go/toml?status.svg)](https://pkg.go.dev/mod/tideland.dev/go/toml?tab=packages)
-![Workflow](https://github.com/tideland/go-toml/actions/workflows/build.yml/badge.svg)
 
 ## Overview
 
