@@ -107,9 +107,14 @@ Customize parser behavior with configuration:
 
 Configuration options:
 
-  - Strict mode: Enforce strict TOML v1.0.0 compliance
+  - Strict mode: Additionally reject trailing commas in inline tables
+    and ignore AllowDuplicateKeys
   - Allow duplicate keys: Last definition wins vs error
-  - Max depth: Limit nesting depth to prevent stack overflow
+  - Max depth: Limit nesting of arrays, inline tables, and table paths
+    (default 100) to prevent stack overflow
+
+Use ParseStringWithConfig to parse from a string. The parser passes the
+toml-test v1.0 conformance suite in strict mode.
 
 # Error Handling
 

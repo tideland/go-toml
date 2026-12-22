@@ -307,27 +307,36 @@ nested = [[1, 2], [3, 4], [5, 6]]
 ```
 
 ```go
-// Homogeneous arrays
+// Elements are *Value, so every element knows its kind.
 numbers, _ := doc.GetArray("numbers")
 for _, n := range numbers {
-    fmt.Printf("%d ", n.(int64))
+    i, _ := n.Int()
+    fmt.Printf("%d ", i)
 }
 
-// Mixed arrays - type assert carefully
+// Mixed arrays - switch on the kind
 mixed, _ := doc.GetArray("mixed")
 for _, val := range mixed {
-    switch v := val.(type) {
-    case int64:
-        fmt.Printf("int: %d\n", v)
-    case string:
-        fmt.Printf("string: %s\n", v)
-    case float64:
-        fmt.Printf("float: %f\n", v)
-    case bool:
-        fmt.Printf("bool: %t\n", v)
+    switch val.Kind() {
+    case toml.KindInteger:
+        i, _ := val.Int()
+        fmt.Printf("int: %d\n", i)
+    case toml.KindString:
+        s, _ := val.String()
+        fmt.Printf("string: %s\n", s)
+    case toml.KindFloat:
+        f, _ := val.Float()
+        fmt.Printf("float: %f\n", f)
+    case toml.KindBoolean:
+        b, _ := val.Bool()
+        fmt.Printf("bool: %t\n", b)
     }
 }
 ```
+
+Paths can address array elements and inline table members directly,
+e.g. `doc.GetInt("numbers.0")`. Keys containing dots, or empty keys,
+can be reached with `doc.Lookup("a.b", "c")`.
 
 ### Datetime Values
 
@@ -344,7 +353,14 @@ fmt.Printf("Offset: %v (UTC offset: %d)\n", offset, offset.Unix())
 
 local, _ := doc.GetTime("local")
 fmt.Printf("Local: %v\n", local.Format("2006-01-02 15:04:05"))
+
+// Local values are returned in UTC; the kind tells them apart.
+v, _ := doc.Lookup("date")
+fmt.Println(v.DatetimeKind() == toml.LocalDate) // true
 ```
+
+The kinds are `OffsetDatetime`, `LocalDatetime`, `LocalDate`, and `LocalTime`.
+A space instead of `T` between date and time is accepted.
 
 ### Inline Tables
 
@@ -354,7 +370,7 @@ point = {x = 1, y = 2, z = 3}
 
 ```go
 // Access as a value
-pointVal := doc.root.keys["point"]
+pointVal, _ := doc.Lookup("point")
 table, _ := pointVal.Table()
 
 x, _ := table["x"].Int()
@@ -362,7 +378,14 @@ y, _ := table["y"].Int()
 z, _ := table["z"].Int()
 
 fmt.Printf("Point: (%d, %d, %d)\n", x, y, z)
+
+// Or directly by path
+x, _ = doc.GetInt("point.x")
 ```
+
+Inline tables may use dotted keys (`{a.b = 1}`) and are immutable once
+written, so a later `a.c = 2` inside the same braces is only allowed for
+tables created by dotted keys.
 
 ## Configuration Management
 

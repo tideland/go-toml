@@ -4,8 +4,6 @@
 [![GitHub license](https://img.shields.io/badge/license-New%20BSD-blue.svg)](https://raw.githubusercontent.com/tideland/go-toml/master/LICENSE)
 [![Go Module](https://img.shields.io/github/go-mod/go-version/tideland/go-toml)](https://github.com/tideland/go-toml/blob/master/go.mod)
 [![GoDoc](https://godoc.org/tideland.dev/go/toml?status.svg)](https://pkg.go.dev/mod/tideland.dev/go/toml?tab=packages)
-![Workflow](https://github.com/tideland/go-toml/actions/workflows/build.yml/badge.svg)
-[![Go Report Card](https://goreportcard.com/badge/github.com/tideland/go-toml)](https://goreportcard.com/report/tideland.dev/go/toml)
 
 ## Overview
 
@@ -152,6 +150,7 @@ cfg := toml.NewConfig().
     SetMaxDepth(100)
 
 doc, err := toml.ParseWithConfig("config.toml", cfg)
+// or: toml.ParseStringWithConfig(input, "name", cfg)
 ```
 
 ## API Overview
@@ -165,13 +164,18 @@ GetInt(path string) (int64, error)
 GetFloat(path string) (float64, error)
 GetBool(path string) (bool, error)
 GetTime(path string) (time.Time, error)
-GetArray(path string) ([]any, error)
+GetArray(path string) ([]*Value, error)
 
 // Hierarchical access
 Section(name string) (*Section, error)
 Sections() []string
 Keys() []string
 TableArray(name string) ([]*Section, error)
+
+// Explicit key parts (keys containing dots, empty keys)
+Lookup(parts ...string) (*Value, error)
+HasKeys(parts ...string) bool
+Root() *Section
 
 // Utilities
 Has(path string) bool
@@ -187,13 +191,15 @@ GetInt(key string) (int64, error)
 GetFloat(key string) (float64, error)
 GetBool(key string) (bool, error)
 GetTime(key string) (time.Time, error)
-GetArray(key string) ([]any, error)
+GetArray(key string) ([]*Value, error)
 
 // Navigation
+Get(key string) (*Value, error)
 Section(name string) (*Section, error)
 Sections() []string
 Keys() []string
 TableArray(name string) ([]*Section, error)
+TableArrays() []string
 
 // Metadata
 Name() string
@@ -224,9 +230,22 @@ Has(key string) bool
 ### Other Features
 
 - Comments (`#`)
-- Escape sequences in strings
+- Escape sequences in strings, including `\uXXXX` and `\UXXXXXXXX`
+- Date-times with a space instead of `T`
+- Bare and dotted keys that look like values (`1234`, `1.2`, `2001-02-03`, `true`)
 - Underscores in numbers (`1_000_000`)
 - Multi-line strings with backslash line endings
+
+### Strictness and Limits
+
+The parser rejects duplicate keys, redefined tables, conflicts between
+keys, tables and table arrays, control characters, invalid UTF-8, and
+malformed numbers (leading zeros, misplaced underscores). In strict mode
+(`SetStrict(true)`) trailing commas in inline tables are also rejected
+and `AllowDuplicateKeys` is ignored. Nesting of arrays, inline tables and
+table paths is limited by `SetMaxDepth` (default 100). In strict mode the
+parser passes the [toml-test](https://github.com/toml-lang/toml-test)
+v1.0 conformance suite.
 
 ## Error Handling
 
@@ -261,6 +280,13 @@ Run tests:
 
 ```bash
 make test
+```
+
+Run the fuzz tests (parser and lexer):
+
+```bash
+go test -run xxx -fuzz FuzzParseString -fuzztime 60s
+go test -run xxx -fuzz FuzzLexer -fuzztime 30s
 ```
 
 Run with coverage:
