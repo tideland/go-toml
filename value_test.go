@@ -140,16 +140,16 @@ func TestDatetimeValue(t *testing.T) {
 
 // TestArrayValue tests array value creation and conversion.
 func TestArrayValue(t *testing.T) {
-	arr := []any{1, 2, 3}
+	arr := []*Value{NewIntegerValue(1), NewIntegerValue(2), NewIntegerValue(3)}
 	v := NewArrayValue(arr)
 	verify.Equal(t, v.Kind(), KindArray)
 
 	a, err := v.Array()
 	verify.NoError(t, err)
 	verify.Equal(t, len(a), 3)
-	verify.Equal(t, a[0], 1)
-	verify.Equal(t, a[1], 2)
-	verify.Equal(t, a[2], 3)
+	verify.Equal(t, mustInt(t, a[0]), int64(1))
+	verify.Equal(t, mustInt(t, a[1]), int64(2))
+	verify.Equal(t, mustInt(t, a[2]), int64(3))
 
 	// Test wrong type conversions
 	_, err = v.String()

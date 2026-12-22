@@ -21,6 +21,8 @@ type Section struct {
 	sections map[string]*Section
 	arrays   map[string][]*Section
 	parent   *Section
+	defined  bool
+	dotted   bool
 }
 
 // newSection creates a new Section with the given name and parent.
@@ -83,6 +85,25 @@ func (s *Section) Sections() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// TableArrays returns all table array names (sorted).
+func (s *Section) TableArrays() []string {
+	names := make([]string, 0, len(s.arrays))
+	for n := range s.arrays {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// Get retrieves a value by key.
+func (s *Section) Get(key string) (*Value, error) {
+	v, ok := s.keys[key]
+	if !ok {
+		return nil, NewErrorWithPath("get", key, fmt.Errorf("key not found"), ErrNotFound)
+	}
+	return v, nil
 }
 
 // Section returns a subsection by name.
@@ -149,7 +170,7 @@ func (s *Section) GetTime(key string) (time.Time, error) {
 }
 
 // GetArray retrieves an array value by key.
-func (s *Section) GetArray(key string) ([]any, error) {
+func (s *Section) GetArray(key string) ([]*Value, error) {
 	v, ok := s.keys[key]
 	if !ok {
 		return nil, NewErrorWithPath("get", key, fmt.Errorf("key not found"), ErrNotFound)
@@ -157,31 +178,49 @@ func (s *Section) GetArray(key string) ([]any, error) {
 	return v.Array()
 }
 
-// setValue sets a value for a key in this section.
-func (s *Section) setValue(key string, value *Value) {
+// setValue sets a value for a key in this section. A key already used
+// by a value, table, or table array is an error unless overwriting
+// values is allowed.
+func (s *Section) setValue(key string, value *Value, overwrite bool) error {
+	_, isValue := s.keys[key]
+	_, isSection := s.sections[key]
+	_, isArray := s.arrays[key]
+	if isSection || isArray || (isValue && !overwrite) {
+		return NewErrorWithPath("set", key, fmt.Errorf("key %q already defined", key), ErrDuplicate)
+	}
 	s.keys[key] = value
+	return nil
 }
 
-// addSection adds a subsection to this section.
-func (s *Section) addSection(name string) *Section {
+// child returns the subsection with the given name for navigation. If
+// the name is a table array the last element is returned, a value with
+// that name is an error. Missing sections are created.
+func (s *Section) child(name string) (*Section, error) {
+	if sec, ok := s.sections[name]; ok {
+		return sec, nil
+	}
+	if arr, ok := s.arrays[name]; ok {
+		return arr[len(arr)-1], nil
+	}
+	if _, ok := s.keys[name]; ok {
+		return nil, NewErrorWithPath("set", name, fmt.Errorf("key %q already defined as value", name), ErrDuplicate)
+	}
 	sec := newSection(name, s)
 	s.sections[name] = sec
-	return sec
-}
-
-// getOrCreateSection gets or creates a subsection.
-func (s *Section) getOrCreateSection(name string) *Section {
-	if sec, ok := s.sections[name]; ok {
-		return sec
-	}
-	return s.addSection(name)
+	return sec, nil
 }
 
 // addTableArrayElement adds an element to a table array.
-func (s *Section) addTableArrayElement(name string) *Section {
-	sec := newSection("", s)
+func (s *Section) addTableArrayElement(name string) (*Section, error) {
+	_, isValue := s.keys[name]
+	_, isSection := s.sections[name]
+	if isValue || isSection {
+		return nil, NewErrorWithPath("set", name, fmt.Errorf("key %q already defined", name), ErrDuplicate)
+	}
+	sec := newSection(name, s)
+	sec.defined = true
 	s.arrays[name] = append(s.arrays[name], sec)
-	return sec
+	return sec, nil
 }
 
 // Document represents a parsed TOML document.
@@ -196,6 +235,11 @@ func newDocument(filepath string) *Document {
 		root:     newSection("", nil),
 		filepath: filepath,
 	}
+}
+
+// Root returns the root section of the document.
+func (d *Document) Root() *Section {
+	return d.root
 }
 
 // Path returns the source file path.
@@ -275,12 +319,26 @@ func (d *Document) GetTime(path string) (time.Time, error) {
 }
 
 // GetArray retrieves an array value by dot-notation path.
-func (d *Document) GetArray(path string) ([]any, error) {
+func (d *Document) GetArray(path string) ([]*Value, error) {
 	v, err := d.resolvePath(path)
 	if err != nil {
 		return nil, err
 	}
 	return v.Array()
+}
+
+// Lookup retrieves a value by explicit key parts. In contrast to the
+// dot-notation getters it can address keys containing dots or empty keys.
+// Parts may name sections, table arrays followed by an element index,
+// inline tables, and arrays followed by an index.
+func (d *Document) Lookup(parts ...string) (*Value, error) {
+	return d.resolveParts(strings.Join(parts, "."), parts)
+}
+
+// HasKeys checks if the key parts exist in the document.
+func (d *Document) HasKeys(parts ...string) bool {
+	_, err := d.Lookup(parts...)
+	return err == nil
 }
 
 // resolvePath resolves a dot-notation path to a Value.
@@ -289,38 +347,82 @@ func (d *Document) resolvePath(path string) (*Value, error) {
 	if path == "" {
 		return nil, NewErrorWithPath("resolve", path, fmt.Errorf("empty path"), ErrInvalidPath)
 	}
+	return d.resolveParts(path, strings.Split(path, "."))
+}
 
-	parts := strings.Split(path, ".")
+// resolveParts resolves key parts to a Value. The path is only used
+// for error messages.
+func (d *Document) resolveParts(path string, parts []string) (*Value, error) {
+	if len(parts) == 0 {
+		return nil, NewErrorWithPath("resolve", path, fmt.Errorf("empty path"), ErrInvalidPath)
+	}
+
 	current := d.root
 
-	// Navigate through all parts except the last one
-	for i := 0; i < len(parts)-1; i++ {
+	for i := 0; i < len(parts); i++ {
 		part := parts[i]
+		last := i == len(parts)-1
 
-		// Check if it's an array index (numeric)
-		if _, err := strconv.Atoi(part); err == nil {
-			// This shouldn't happen in the middle of navigation for simple cases
-			// but we'll handle it for consistency
+		if last {
+			if v, ok := current.keys[part]; ok {
+				return v, nil
+			}
 			return nil, NewErrorWithPath("resolve", path,
-				fmt.Errorf("unexpected array index in path: %s", part), ErrInvalidPath)
+				fmt.Errorf("key not found: %s", part), ErrNotFound)
 		}
 
-		// Try to navigate to subsection
 		if sec, ok := current.sections[part]; ok {
 			current = sec
-		} else {
+			continue
+		}
+
+		// Table array followed by its element index
+		if arr, ok := current.arrays[part]; ok {
+			idx, err := strconv.Atoi(parts[i+1])
+			if err != nil || idx < 0 || idx >= len(arr) || i+1 == len(parts)-1 {
+				return nil, NewErrorWithPath("resolve", path,
+					fmt.Errorf("invalid table array index: %s", parts[i+1]), ErrInvalidPath)
+			}
+			current = arr[idx]
+			i++
+			continue
+		}
+
+		// Inline table or array value followed by the remaining parts
+		if v, ok := current.keys[part]; ok {
+			return walkValue(path, v, parts[i+1:])
+		}
+
+		return nil, NewErrorWithPath("resolve", path,
+			fmt.Errorf("section not found: %s", part), ErrNotFound)
+	}
+
+	return nil, NewErrorWithPath("resolve", path, fmt.Errorf("key not found"), ErrNotFound)
+}
+
+// walkValue descends into inline tables and arrays.
+func walkValue(path string, v *Value, parts []string) (*Value, error) {
+	for _, part := range parts {
+		switch v.kind {
+		case KindTable:
+			next, ok := v.raw.(map[string]*Value)[part]
+			if !ok {
+				return nil, NewErrorWithPath("resolve", path,
+					fmt.Errorf("key not found: %s", part), ErrNotFound)
+			}
+			v = next
+		case KindArray:
+			arr := v.raw.([]*Value)
+			idx, err := strconv.Atoi(part)
+			if err != nil || idx < 0 || idx >= len(arr) {
+				return nil, NewErrorWithPath("resolve", path,
+					fmt.Errorf("invalid array index: %s", part), ErrInvalidPath)
+			}
+			v = arr[idx]
+		default:
 			return nil, NewErrorWithPath("resolve", path,
-				fmt.Errorf("section not found: %s", part), ErrNotFound)
+				fmt.Errorf("cannot descend into %v at %s", v.kind, part), ErrInvalidPath)
 		}
 	}
-
-	// Get the value using the last part as key
-	lastPart := parts[len(parts)-1]
-	v, ok := current.keys[lastPart]
-	if !ok {
-		return nil, NewErrorWithPath("resolve", path,
-			fmt.Errorf("key not found: %s", lastPart), ErrNotFound)
-	}
-
 	return v, nil
 }

@@ -109,13 +109,13 @@ mixed = [1, "two", 3.0]`
 	numbers, err := doc.GetArray("numbers")
 	verify.NoError(t, err)
 	verify.Equal(t, len(numbers), 5)
-	verify.Equal(t, numbers[0].(int64), int64(1))
-	verify.Equal(t, numbers[4].(int64), int64(5))
+	verify.Equal(t, mustInt(t, numbers[0]), int64(1))
+	verify.Equal(t, mustInt(t, numbers[4]), int64(5))
 
 	strings, err := doc.GetArray("strings")
 	verify.NoError(t, err)
 	verify.Equal(t, len(strings), 3)
-	verify.Equal(t, strings[0], "a")
+	verify.Equal(t, mustString(t, strings[0]), "a")
 
 	mixed, err := doc.GetArray("mixed")
 	verify.NoError(t, err)
@@ -496,4 +496,18 @@ func TestParseArrayWithNewlines(t *testing.T) {
 	arr, err := doc.GetArray("numbers")
 	verify.NoError(t, err)
 	verify.Equal(t, len(arr), 3)
+}
+
+func mustInt(t *testing.T, v *Value) int64 {
+	t.Helper()
+	i, err := v.Int()
+	verify.NoError(t, err)
+	return i
+}
+
+func mustString(t *testing.T, v *Value) string {
+	t.Helper()
+	str, err := v.String()
+	verify.NoError(t, err)
+	return str
 }
