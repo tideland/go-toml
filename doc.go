@@ -97,8 +97,7 @@ TOML table arrays are accessed as slices of sections:
 
 # Configuration
 
-A Config can be built and validated and passed to ParseWithConfig. Its
-settings are stored but do not yet change the parsing behavior:
+Customize parser behavior with configuration:
 
 	cfg := toml.NewConfig().
 		SetStrict(true).
@@ -108,9 +107,14 @@ settings are stored but do not yet change the parsing behavior:
 
 Configuration options:
 
-  - Strict mode: Strict TOML v1.0.0 compliance
+  - Strict mode: Additionally reject trailing commas in inline tables
+    and ignore AllowDuplicateKeys
   - Allow duplicate keys: Last definition wins vs error
-  - Max depth: Limit nesting depth (must be at least 1)
+  - Max depth: Limit nesting of arrays, inline tables, and table paths
+    (default 100) to prevent stack overflow
+
+Use ParseStringWithConfig to parse from a string. The parser passes the
+toml-test v1.0 conformance suite in strict mode.
 
 # Error Handling
 
@@ -130,7 +134,7 @@ Error codes help categorize errors:
   - ErrSyntax: Syntax errors in TOML
   - ErrType: Type conversion errors
   - ErrNotFound: Key or section not found
-  - ErrDuplicate: Duplicate key or table (reserved, not yet reported)
+  - ErrDuplicate: Duplicate key or table
   - ErrInvalidPath: Invalid dot-notation path
   - ErrIO: File I/O errors
   - ErrInvalid: Invalid configuration

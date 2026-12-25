@@ -8,7 +8,7 @@ package toml
 import (
 	"fmt"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 )
 
 // TokenKind represents the type of a token.
@@ -91,6 +91,9 @@ type Token struct {
 	Value string
 	Line  int
 	Col   int
+	start int
+	// multiline marks strings delimited by triple quotes.
+	multiline bool
 }
 
 // String returns the string representation of the token.
@@ -120,18 +123,29 @@ func NewLexer(input string) *Lexer {
 func (l *Lexer) NextToken() (Token, error) {
 	l.skipWhitespace()
 
-	if l.isEOF() {
-		return Token{Kind: TokenEOF, Line: l.line, Col: l.col}, nil
+	// Skip comments
+	for l.peek() == '#' {
+		if err := l.skipComment(); err != nil {
+			return Token{}, err
+		}
+		l.skipWhitespace()
 	}
 
-	// Skip comments
-	if l.peek() == '#' {
-		l.skipComment()
-		return l.NextToken()
+	if l.isEOF() {
+		return Token{Kind: TokenEOF, Line: l.line, Col: l.col, start: l.pos}, nil
 	}
+
+	start := l.pos
 
 	// Save position for token
 	line, col := l.line, l.col
+	tok, err := l.scanToken(line, col)
+	tok.start = start
+	return tok, err
+}
+
+// scanToken scans the token at the current position.
+func (l *Lexer) scanToken(line, col int) (Token, error) {
 
 	ch := l.peek()
 
@@ -169,7 +183,7 @@ func (l *Lexer) NextToken() (Token, error) {
 	}
 
 	// Numbers, booleans, datetimes, or keys
-	if unicode.IsLetter(ch) || ch == '_' {
+	if isLetter(ch) || ch == '_' {
 		return l.scanKeyOrKeyword(line, col)
 	}
 
@@ -183,12 +197,35 @@ func (l *Lexer) NextToken() (Token, error) {
 		return l.scanNumber(line, col)
 	}
 
-	if unicode.IsDigit(ch) {
+	if isDigit(ch) {
 		return l.scanNumber(line, col)
 	}
 
 	return Token{}, NewErrorWithLocation("lexer", "", line, col,
 		fmt.Errorf("unexpected character: %q", ch), ErrSyntax)
+}
+
+// rescanAsKey rewinds to the start of tok and scans a bare key
+// instead. It reports false, leaving the lexer untouched, if no bare
+// key starts there.
+func (l *Lexer) rescanAsKey(tok Token) (Token, bool) {
+	pos, line, col := l.pos, l.line, l.col
+	l.pos, l.line, l.col = tok.start, tok.Line, tok.Col
+
+	var value strings.Builder
+	for !l.isEOF() {
+		ch := l.peek()
+		if !isLetter(ch) && !isDigit(ch) && ch != '_' && ch != '-' {
+			break
+		}
+		value.WriteRune(l.advance())
+	}
+
+	if value.Len() == 0 {
+		l.pos, l.line, l.col = pos, line, col
+		return tok, false
+	}
+	return Token{Kind: TokenKey, Value: value.String(), Line: tok.Line, Col: tok.Col, start: tok.start}, true
 }
 
 // peek returns the current character without advancing.
@@ -233,7 +270,7 @@ func (l *Lexer) isEOF() bool {
 func (l *Lexer) skipWhitespace() {
 	for !l.isEOF() {
 		ch := l.peek()
-		if ch == ' ' || ch == '\t' || ch == '\r' {
+		if ch == ' ' || ch == '\t' || (ch == '\r' && l.peekAhead(1) == '\n') {
 			l.advance()
 		} else {
 			break
@@ -241,11 +278,19 @@ func (l *Lexer) skipWhitespace() {
 	}
 }
 
-// skipComment skips from # to end of line.
-func (l *Lexer) skipComment() {
+// skipComment skips from # to end of line. Control characters other
+// than tab and a CR before the LF are not allowed.
+func (l *Lexer) skipComment() error {
+	line, col := l.line, l.col
 	for !l.isEOF() && l.peek() != '\n' {
+		ch := l.peek()
+		if isControl(ch) && (ch != '\r' || l.peekAhead(1) != '\n') {
+			return NewErrorWithLocation("lexer", "", line, col,
+				fmt.Errorf("control character %U in comment", ch), ErrSyntax)
+		}
 		l.advance()
 	}
+	return nil
 }
 
 // scanString scans a string value (basic, literal, or multi-line).
@@ -273,6 +318,11 @@ func (l *Lexer) scanString(line, col int) (Token, error) {
 				fmt.Errorf("unclosed string"), ErrSyntax)
 		}
 
+		if isControl(ch) {
+			return Token{}, NewErrorWithLocation("lexer", "", line, col,
+				fmt.Errorf("control character %U in string", ch), ErrSyntax)
+		}
+
 		if ch == '\\' && quote == '"' {
 			// Handle escape sequences in basic strings
 			l.advance() // Consume backslash
@@ -296,6 +346,9 @@ func (l *Lexer) scanMultilineString(quote rune, line, col int) (Token, error) {
 	var value strings.Builder
 
 	// Skip first newline if present
+	if l.peek() == '\r' && l.peekAhead(1) == '\n' {
+		l.advance()
+	}
 	if l.peek() == '\n' {
 		l.advance()
 	}
@@ -303,21 +356,44 @@ func (l *Lexer) scanMultilineString(quote rune, line, col int) (Token, error) {
 	for !l.isEOF() {
 		ch := l.peek()
 
-		// Check for closing """  or '''
+		// Check for closing """ or '''. Up to two more quotes directly
+		// before the delimiter belong to the content.
 		if ch == quote && l.peekAhead(1) == quote && l.peekAhead(2) == quote {
-			l.advance() // First quote
-			l.advance() // Second quote
-			l.advance() // Third quote
-			return Token{Kind: TokenString, Value: value.String(), Line: line, Col: col}, nil
+			run := 3
+			for l.peekAhead(run) == quote {
+				run++
+			}
+			if run > 5 {
+				return Token{}, NewErrorWithLocation("lexer", "", line, col,
+					fmt.Errorf("too many quotes in multi-line string"), ErrSyntax)
+			}
+			for i := 0; i < run-3; i++ {
+				value.WriteRune(quote)
+			}
+			for i := 0; i < run; i++ {
+				l.advance()
+			}
+			return Token{Kind: TokenString, Value: value.String(), Line: line, Col: col, multiline: true}, nil
+		}
+
+		if isControl(ch) && ch != '\n' && ch != '\r' {
+			return Token{}, NewErrorWithLocation("lexer", "", line, col,
+				fmt.Errorf("control character %U in string", ch), ErrSyntax)
 		}
 
 		if ch == '\\' && quote == '"' {
 			// Handle escape sequences in multi-line basic strings
 			l.advance() // Consume backslash
 
-			// Line ending backslash trims whitespace
-			if l.peek() == '\n' {
-				l.advance() // Consume newline
+			// Line ending backslash (optionally followed by blanks) trims whitespace
+			n := 0
+			for l.peekAhead(n) == ' ' || l.peekAhead(n) == '\t' {
+				n++
+			}
+			if l.peekAhead(n) == '\n' || (l.peekAhead(n) == '\r' && l.peekAhead(n+1) == '\n') {
+				for ; n > 0; n-- {
+					l.advance()
+				}
 				// Skip following whitespace
 				for !l.isEOF() && (l.peek() == ' ' || l.peek() == '\t' || l.peek() == '\n' || l.peek() == '\r') {
 					l.advance()
@@ -364,21 +440,77 @@ func (l *Lexer) scanEscape(line, col int) (string, error) {
 	case '\\':
 		return "\\", nil
 	case 'u', 'U':
-		// Unicode escape sequences (not fully implemented yet)
-		return string(ch), nil
+		digits := 4
+		if ch == 'U' {
+			digits = 8
+		}
+		var code rune
+		for i := 0; i < digits; i++ {
+			d, ok := hexValue(l.peek())
+			if l.isEOF() || !ok {
+				return "", NewErrorWithLocation("lexer", "", line, col,
+					fmt.Errorf("invalid unicode escape sequence: \\%c needs %d hex digits", ch, digits), ErrSyntax)
+			}
+			l.advance()
+			code = code<<4 | rune(d)
+		}
+		if !utf8.ValidRune(code) {
+			return "", NewErrorWithLocation("lexer", "", line, col,
+				fmt.Errorf("invalid unicode scalar value: U+%X", code), ErrSyntax)
+		}
+		return string(code), nil
 	default:
 		return "", NewErrorWithLocation("lexer", "", line, col,
 			fmt.Errorf("invalid escape sequence: \\%c", ch), ErrSyntax)
 	}
 }
 
+// isDigit reports whether ch is an ASCII digit.
+func isDigit(ch rune) bool {
+	return ch >= '0' && ch <= '9'
+}
+
+// isLetter reports whether ch is an ASCII letter.
+func isLetter(ch rune) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+// isHexDigit reports whether ch is an ASCII hexadecimal digit.
+func isHexDigit(ch rune) bool {
+	_, ok := hexValue(ch)
+	return ok
+}
+
+// hexValue returns the value of a hexadecimal digit.
+func hexValue(ch rune) (int, bool) {
+	switch {
+	case ch >= '0' && ch <= '9':
+		return int(ch - '0'), true
+	case ch >= 'a' && ch <= 'f':
+		return int(ch-'a') + 10, true
+	case ch >= 'A' && ch <= 'F':
+		return int(ch-'A') + 10, true
+	}
+	return 0, false
+}
+
+// isControl reports whether ch is a control character not allowed
+// unescaped in strings (tab is allowed).
+func isControl(ch rune) bool {
+	return (ch < 0x20 && ch != '\t') || ch == 0x7f
+}
+
 // scanKeyOrKeyword scans a bare key or keyword (true, false, inf, nan).
 func (l *Lexer) scanKeyOrKeyword(line, col int) (Token, error) {
 	var value strings.Builder
 
+	if l.peek() == '+' || l.peek() == '-' {
+		value.WriteRune(l.advance())
+	}
+
 	for !l.isEOF() {
 		ch := l.peek()
-		if unicode.IsLetter(ch) || unicode.IsDigit(ch) || ch == '_' || ch == '-' {
+		if isLetter(ch) || isDigit(ch) || ch == '_' || ch == '-' {
 			value.WriteRune(ch)
 			l.advance()
 		} else {
@@ -405,6 +537,10 @@ func (l *Lexer) scanNumber(line, col int) (Token, error) {
 	hasDecimal := false
 	hasExponent := false
 
+	if l.looksLikeDatetime() {
+		return l.scanDatetime(line, col)
+	}
+
 	// Handle sign
 	if l.peek() == '+' || l.peek() == '-' {
 		value.WriteRune(l.advance())
@@ -423,11 +559,12 @@ func (l *Lexer) scanNumber(line, col int) (Token, error) {
 	for !l.isEOF() {
 		ch := l.peek()
 
-		if unicode.IsDigit(ch) {
+		if isDigit(ch) {
 			value.WriteRune(ch)
 			l.advance()
 		} else if ch == '_' {
-			// Underscores are allowed in numbers
+			// Underscores are validated by the parser.
+			value.WriteRune(ch)
 			l.advance()
 		} else if ch == '.' && !hasDecimal && !hasExponent {
 			value.WriteRune(ch)
@@ -441,9 +578,6 @@ func (l *Lexer) scanNumber(line, col int) (Token, error) {
 			if l.peek() == '+' || l.peek() == '-' {
 				value.WriteRune(l.advance())
 			}
-		} else if ch == '-' || ch == ':' || ch == 'T' || ch == 'Z' {
-			// Could be a datetime
-			return l.scanDatetime(value.String(), line, col)
 		} else {
 			break
 		}
@@ -464,11 +598,11 @@ func (l *Lexer) scanSpecialInteger(prefix string, line, col int) (Token, error) 
 
 	for !l.isEOF() {
 		ch := l.peek()
-		if unicode.IsDigit(ch) || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F') {
+		if isHexDigit(ch) {
 			value.WriteRune(ch)
 			l.advance()
 		} else if ch == '_' {
-			// Underscores are allowed
+			value.WriteRune(ch)
 			l.advance()
 		} else {
 			break
@@ -478,19 +612,51 @@ func (l *Lexer) scanSpecialInteger(prefix string, line, col int) (Token, error) 
 	return Token{Kind: TokenInteger, Value: value.String(), Line: line, Col: col}, nil
 }
 
-// scanDatetime continues scanning a datetime value.
-func (l *Lexer) scanDatetime(prefix string, line, col int) (Token, error) {
-	var value strings.Builder
-	value.WriteString(prefix)
+// looksLikeDatetime checks for the start of a date (dddd-) or a time (dd:).
+func (l *Lexer) looksLikeDatetime() bool {
+	d := func(n int) bool { return isDigit(l.peekAhead(n)) }
+	if d(0) && d(1) && l.peekAhead(2) == ':' {
+		return true
+	}
+	return d(0) && d(1) && d(2) && d(3) && l.peekAhead(4) == '-'
+}
 
-	for !l.isEOF() {
-		ch := l.peek()
-		if unicode.IsDigit(ch) || ch == '-' || ch == ':' || ch == 'T' || ch == 'Z' || ch == '.' || ch == '+' {
-			value.WriteRune(ch)
-			l.advance()
-		} else {
-			break
+// scanDatetime scans a date, time, or date-time value. The parser
+// validates the exact format.
+func (l *Lexer) scanDatetime(line, col int) (Token, error) {
+	var value strings.Builder
+
+	take := func(pred func(rune) bool) {
+		for !l.isEOF() && pred(l.peek()) {
+			value.WriteRune(l.advance())
 		}
+	}
+
+	isDateRune := func(r rune) bool { return isDigit(r) || r == '-' }
+	isTimeRune := func(r rune) bool { return isDigit(r) || r == ':' || r == '.' }
+
+	if l.peekAhead(2) != ':' {
+		take(isDateRune)
+
+		// Separator: 'T', 't', or a space followed by a time.
+		sep := l.peek()
+		if sep == 'T' || sep == 't' ||
+			(sep == ' ' && isDigit(l.peekAhead(1)) && isDigit(l.peekAhead(2)) && l.peekAhead(3) == ':') {
+			value.WriteRune(l.advance())
+		} else {
+			return Token{Kind: TokenDatetime, Value: value.String(), Line: line, Col: col}, nil
+		}
+	}
+
+	take(isTimeRune)
+
+	// Offset
+	switch l.peek() {
+	case 'Z', 'z':
+		value.WriteRune(l.advance())
+	case '+', '-':
+		value.WriteRune(l.advance())
+		take(isTimeRune)
 	}
 
 	return Token{Kind: TokenDatetime, Value: value.String(), Line: line, Col: col}, nil

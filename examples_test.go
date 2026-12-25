@@ -123,7 +123,8 @@ func Example_datetimeAndArrays() {
 
 	tags, _ := doc.GetArray("server.tags")
 	for _, tag := range tags {
-		fmt.Println(tag)
+		name, _ := tag.String()
+		fmt.Println(name)
 	}
 	// Output:
 	// 2024-05-01 10:30
@@ -180,19 +181,54 @@ func ExampleParseString() {
 	// Output: 42
 }
 
-// ExampleParseWithConfig demonstrates parsing with a configuration.
+// ExampleParseWithConfig demonstrates how the configuration controls duplicate keys.
 func ExampleParseWithConfig() {
-	cfg := toml.NewConfig().SetMaxDepth(50)
-	if err := cfg.Validate(); err != nil {
-		panic(err)
-	}
+	input := "a = 1\na = 2\n"
 
-	_, err := toml.ParseWithConfig("does-not-exist.toml", cfg)
+	_, err := toml.ParseStringWithConfig(input, "dup.toml", toml.NewConfig())
 	var perr *toml.ParseError
 	if errors.As(err, &perr) {
 		fmt.Println(perr.Code)
 	}
-	// Output: io
+
+	cfg := toml.NewConfig().SetAllowDuplicateKeys(true)
+	doc, err := toml.ParseStringWithConfig(input, "dup.toml", cfg)
+	if err != nil {
+		panic(err)
+	}
+	a, _ := doc.GetInt("a")
+	fmt.Println(a)
+
+	_, err = toml.ParseWithConfig("does-not-exist.toml", nil)
+	if errors.As(err, &perr) {
+		fmt.Println(perr.Code)
+	}
+	// Output:
+	// duplicate
+	// 2
+	// io
+}
+
+// Example_tableArrayPaths demonstrates indexed paths into table arrays and
+// Lookup for keys that dot paths cannot address.
+func Example_tableArrayPaths() {
+	doc, err := toml.ParseString(exampleConfig+"\n[dotted]\n\"a.b\" = 1\n", "example.toml")
+	if err != nil {
+		panic(err)
+	}
+
+	name, _ := doc.GetString("backends.1.name")
+	fmt.Println(name)
+
+	v, err := doc.Lookup("dotted", "a.b")
+	if err != nil {
+		panic(err)
+	}
+	n, _ := v.Int()
+	fmt.Println(n)
+	// Output:
+	// beta
+	// 1
 }
 
 // ExampleConfig demonstrates the configuration builder and its validation.

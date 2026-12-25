@@ -52,10 +52,41 @@ func (vk ValueKind) String() string {
 	}
 }
 
+// DatetimeKind distinguishes the four TOML datetime flavors.
+type DatetimeKind int
+
+const (
+	// OffsetDatetime is a date-time with offset, e.g. 1979-05-27T07:32:00Z.
+	OffsetDatetime DatetimeKind = iota
+	// LocalDatetime is a date-time without offset. The time.Time uses UTC.
+	LocalDatetime
+	// LocalDate is a date only. The time.Time uses UTC at midnight.
+	LocalDate
+	// LocalTime is a time only. The time.Time uses UTC on 0000-01-01.
+	LocalTime
+)
+
+// String returns the string representation of the datetime kind.
+func (dk DatetimeKind) String() string {
+	switch dk {
+	case OffsetDatetime:
+		return "offset datetime"
+	case LocalDatetime:
+		return "local datetime"
+	case LocalDate:
+		return "local date"
+	case LocalTime:
+		return "local time"
+	default:
+		return "unknown"
+	}
+}
+
 // Value represents a TOML value with its type information.
 type Value struct {
-	kind ValueKind
-	raw  any
+	kind  ValueKind
+	dtype DatetimeKind
+	raw   any
 }
 
 // NewValue creates a new Value with the given kind and raw data.
@@ -91,8 +122,13 @@ func NewDatetimeValue(t time.Time) *Value {
 	return &Value{kind: KindDatetime, raw: t}
 }
 
+// NewLocalDatetimeValue creates a new datetime Value of the given flavor.
+func NewLocalDatetimeValue(t time.Time, kind DatetimeKind) *Value {
+	return &Value{kind: KindDatetime, dtype: kind, raw: t}
+}
+
 // NewArrayValue creates a new array Value.
-func NewArrayValue(a []any) *Value {
+func NewArrayValue(a []*Value) *Value {
 	return &Value{kind: KindArray, raw: a}
 }
 
@@ -104,6 +140,12 @@ func NewTableValue(t map[string]*Value) *Value {
 // Kind returns the kind of the value.
 func (v *Value) Kind() ValueKind {
 	return v.kind
+}
+
+// DatetimeKind returns the datetime flavor. It is OffsetDatetime for
+// all other kinds of values.
+func (v *Value) DatetimeKind() DatetimeKind {
+	return v.dtype
 }
 
 // Raw returns the raw value.
@@ -158,11 +200,11 @@ func (v *Value) Time() (time.Time, error) {
 
 // Array converts the value to a slice.
 // Returns an error if the value is not an array.
-func (v *Value) Array() ([]any, error) {
+func (v *Value) Array() ([]*Value, error) {
 	if v.kind != KindArray {
 		return nil, NewError("array conversion", fmt.Errorf("expected array, got %v", v.kind), ErrType)
 	}
-	return v.raw.([]any), nil
+	return v.raw.([]*Value), nil
 }
 
 // Table converts the value to a map (for inline tables).

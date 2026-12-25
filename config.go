@@ -84,13 +84,3 @@ func (c *Config) wrapError(err error) {
 		c.err = fmt.Errorf("%v; %v", c.err, err)
 	}
 }
-
-// ParseWithConfig parses a TOML file with custom configuration.
-func ParseWithConfig(filepath string, cfg *Config) (*Document, error) {
-	if err := cfg.Validate(); err != nil {
-		return nil, NewError("parse", err, ErrInvalid)
-	}
-	// For now, configuration doesn't affect parsing logic
-	// This is a placeholder for future enhancements
-	return Parse(filepath)
-}
