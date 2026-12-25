@@ -97,7 +97,8 @@ TOML table arrays are accessed as slices of sections:
 
 # Configuration
 
-Customize parser behavior with configuration:
+A Config can be built and validated and passed to ParseWithConfig. Its
+settings are stored but do not yet change the parsing behavior:
 
 	cfg := toml.NewConfig().
 		SetStrict(true).
@@ -107,9 +108,9 @@ Customize parser behavior with configuration:
 
 Configuration options:
 
-  - Strict mode: Enforce strict TOML v1.0.0 compliance
+  - Strict mode: Strict TOML v1.0.0 compliance
   - Allow duplicate keys: Last definition wins vs error
-  - Max depth: Limit nesting depth to prevent stack overflow
+  - Max depth: Limit nesting depth (must be at least 1)
 
 # Error Handling
 
@@ -117,7 +118,8 @@ The package provides detailed error information:
 
 	doc, err := toml.Parse("bad.toml")
 	if err != nil {
-		if parseErr, ok := err.(*toml.ParseError); ok {
+		var parseErr *toml.ParseError
+		if errors.As(err, &parseErr) {
 			fmt.Printf("Error at %s:%d:%d: %v\n",
 				parseErr.Path, parseErr.Line, parseErr.Col, parseErr.Err)
 		}
@@ -128,7 +130,7 @@ Error codes help categorize errors:
   - ErrSyntax: Syntax errors in TOML
   - ErrType: Type conversion errors
   - ErrNotFound: Key or section not found
-  - ErrDuplicate: Duplicate key or table
+  - ErrDuplicate: Duplicate key or table (reserved, not yet reported)
   - ErrInvalidPath: Invalid dot-notation path
   - ErrIO: File I/O errors
   - ErrInvalid: Invalid configuration
@@ -203,6 +205,9 @@ The package follows Tideland Go standards:
   - Comprehensive testing (>90% coverage)
   - No external dependencies for core functionality
 
-See the test files for more examples and usage patterns.
+# Documentation
+
+See API.md for the complete API reference and examples_test.go for runnable
+examples.
 */
 package toml

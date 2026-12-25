@@ -5,7 +5,6 @@
 [![Go Module](https://img.shields.io/github/go-mod/go-version/tideland/go-toml)](https://github.com/tideland/go-toml/blob/master/go.mod)
 [![GoDoc](https://godoc.org/tideland.dev/go/toml?status.svg)](https://pkg.go.dev/mod/tideland.dev/go/toml?tab=packages)
 ![Workflow](https://github.com/tideland/go-toml/actions/workflows/build.yml/badge.svg)
-[![Go Report Card](https://goreportcard.com/badge/github.com/tideland/go-toml)](https://goreportcard.com/report/tideland.dev/go/toml)
 
 ## Overview
 
@@ -154,6 +153,8 @@ cfg := toml.NewConfig().
 doc, err := toml.ParseWithConfig("config.toml", cfg)
 ```
 
+The configuration is validated, but its settings do not yet change the parsing behavior.
+
 ## API Overview
 
 ### Document Methods
@@ -235,7 +236,8 @@ Detailed error information with context:
 ```go
 doc, err := toml.Parse("bad.toml")
 if err != nil {
-    if parseErr, ok := err.(*toml.ParseError); ok {
+    var parseErr *toml.ParseError
+    if errors.As(err, &parseErr) {
         fmt.Printf("Error at %s:%d:%d: %v (%v)\n",
             parseErr.Path,
             parseErr.Line,
@@ -250,10 +252,15 @@ Error codes:
 - `ErrSyntax` - Syntax error in TOML
 - `ErrType` - Type conversion error
 - `ErrNotFound` - Key or section not found
-- `ErrDuplicate` - Duplicate key or table
+- `ErrDuplicate` - Duplicate key or table (reserved, not yet reported)
 - `ErrInvalidPath` - Invalid dot-notation path
 - `ErrIO` - File I/O error
 - `ErrInvalid` - Invalid configuration
+
+## Documentation
+
+- **API Reference**: [API.md](API.md)
+- **Examples**: runnable examples in [examples_test.go](examples_test.go), shown in the [package documentation](https://pkg.go.dev/tideland.dev/go/toml)
 
 ## Testing
 
