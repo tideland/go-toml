@@ -154,7 +154,11 @@ func ExampleParse() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			panic(err)
+		}
+	}()
 
 	path := filepath.Join(dir, "app.toml")
 	if err := os.WriteFile(path, []byte("[app]\nname = \"demo\"\n"), 0o600); err != nil {
